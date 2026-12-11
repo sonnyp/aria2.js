@@ -279,3 +279,39 @@ test("#_onnotification", (t) => {
 
   client._onnotification({ method, params });
 });
+
+const httpOptions = { host: "localhost", port: 6800, path: "/jsonrpc" };
+
+test("#call over http resolves with the response", async (t) => {
+  const client = new JSONRPCClient(httpOptions);
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    const { id } = JSON.parse(body);
+    return { json: async () => ({ id, result: { ok: true } }) };
+  });
+
+  t.assert.deepStrictEqual(await client.call("foo"), { ok: true });
+  t.assert.deepStrictEqual(Object.keys(client.deferreds), []);
+});
+
+test("#batch over http resolves each response", async (t) => {
+  const client = new JSONRPCClient(httpOptions);
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    const calls = JSON.parse(body);
+    return { json: async () => calls.map(({ id }) => ({ id, result: id })) };
+  });
+
+  const promises = await client.batch([["foo"], ["bar"]]);
+  t.assert.deepStrictEqual(await Promise.all(promises), [0, 1]);
+});
+
+test("#call removes the deferred when sending fails", async (t) => {
+  const client = new JSONRPCClient(httpOptions);
+  const error = new TypeError("fetch failed");
+  t.mock.method(globalThis, "fetch", async () => {
+    throw error;
+  });
+
+  await t.assert.rejects(client.call("foo"), error);
+  await t.assert.rejects(client.batch([["foo"], ["bar"]]), error);
+  t.assert.deepStrictEqual(Object.keys(client.deferreds), []);
+});

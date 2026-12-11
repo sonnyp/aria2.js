@@ -97,19 +97,33 @@ class JSONRPCClient extends EventTarget {
       return this._buildMessage(method, params);
     });
 
-    await this._send(message);
-
-    return message.map(({ id }) => {
+    // Register deferreds before sending: over HTTP the response is
+    // handled inside _send, so it must find its deferred already in place.
+    const promises = message.map(({ id }) => {
       const { promise } = (this.deferreds[id] = Promise.withResolvers());
       return promise;
     });
+
+    try {
+      await this._send(message);
+    } catch (err) {
+      for (const { id } of message) delete this.deferreds[id];
+      throw err;
+    }
+
+    return promises;
   }
 
   async call(method, parameters) {
     const message = this._buildMessage(method, parameters);
-    await this._send(message);
-
     const { promise } = (this.deferreds[message.id] = Promise.withResolvers());
+
+    try {
+      await this._send(message);
+    } catch (err) {
+      delete this.deferreds[message.id];
+      throw err;
+    }
 
     return promise;
   }
